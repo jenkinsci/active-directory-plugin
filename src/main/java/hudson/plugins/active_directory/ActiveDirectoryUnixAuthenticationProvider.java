@@ -800,7 +800,7 @@ public class ActiveDirectoryUnixAuthenticationProvider extends AbstractActiveDir
             // retrieved but this Exception is launched as a last element of the NamingEnumeration
             // Even if it is really a PartialResultException, I don't see why this should be a blocker
             // I think a better approach is to log the Exception and continue
-            LOGGER.log(Level.WARNING, String.format("JENKINS-42687 Might be more members for user  %s", userDN), e);
+            PartialResultExceptionLogger.logParseMembers(LOGGER, userDN, e);
         }
     }
 
