@@ -31,46 +31,44 @@ import java.util.logging.Logger;
 import javax.naming.PartialResultException;
 
 /**
- * Helper for configurable logging of {@link PartialResultException} (JENKINS-42687).
+ * Helper for configurable logging of PartialResultException (JENKINS-42687).
  *
- * <h3>Background</h3>
- * <p>When LDAP referral following is disabled (the default since 2.41.1, see SECURITY-3659),
- * Active Directory often returns an unprocessed continuation reference at the end of a search enumeration,
- * causing JNDI to throw a {@link PartialResultException}. When Jenkins starts up or refreshes user/group
- * caches, this can happen repeatedly in two places and flood the Jenkins logs with large stack traces:
- * <ol>
- *   <li>{@link ActiveDirectoryUnixAuthenticationProvider} ({@code parseMembers}) when enumerating a user's groups.</li>
- *   <li>{@link LDAPSearchBuilder} ({@code searchOne}) when looking up a single user or group entry.</li>
- * </ol>
+ * When LDAP referral following is disabled (the default since 2.41.1, see SECURITY-3659),
+ * Active Directory often returns an unprocessed continuation reference at the end of a search
+ * enumeration, causing JNDI to throw PartialResultException. During Jenkins startup or cache
+ * refresh, this can happen repeatedly in two places and flood the logs with stack traces.
+ * These are the methods where this can happen:
+ * 
+ *   1. ActiveDirectoryUnixAuthenticationProvider#parseMembers (enumerating a user's groups)
+ *   2. LDAPSearchBuilder#searchOne (looking up a single user or group entry)
  *
- * <h3>System Properties</h3>
- * <p>Administrators can configure how each location logs {@link PartialResultException} via Java system properties
- * (either passed as {@code -D} startup arguments or changed dynamically at runtime via the Jenkins Script Console):
- * <ul>
- *   <li>{@link #GLOBAL_PROP} ({@code hudson.plugins.active_directory.partialResultException.logLevel}):
- *       Fallback log mode applied to both locations when their specific property is not set.</li>
- *   <li>{@link #PARSE_MEMBERS_PROP} ({@code hudson.plugins.active_directory.partialResultException.parseMembers.logLevel}):
- *       Log mode for {@code ActiveDirectoryUnixAuthenticationProvider#parseMembers} (overrides {@link #GLOBAL_PROP}).</li>
- *   <li>{@link #SEARCH_ONE_PROP} ({@code hudson.plugins.active_directory.partialResultException.searchOne.logLevel}):
- *       Log mode for {@code LDAPSearchBuilder#searchOne} (overrides {@link #GLOBAL_PROP}).</li>
- * </ul>
+ * System properties (usable as -D startup flags or dynamically via Jenkins Script Console).
+ * They all share the same prefix.<key> format:
+ * 
+ *   hudson.plugins.active_directory.partialResultException.<key> where <key> is one of:
+ * 
+ *   - logLevel:              Fallback log mode applied when a location-specific property is unset.
+ *                            Referred to as GLOBAL_PROP in the documentation.
+ * 
+ *   - parseMembers.logLevel: Log mode for parseMembers (overrides GLOBAL_PROP).
+ *                            Referred to as PARSE_MEMBERS_PROP in the documentation.
+ * 
+ *   - searchOne.logLevel:    Log mode for searchOne (overrides GLOBAL_PROP)
+ *                            Referred to as SEARCH_ONE_PROP in the documentation.
  *
- * <h3>Mode Formula (case-insensitive)</h3>
- * <p>Valid values follow the pattern {@code <level>[_<traceLevel>][_once]}:
- * <ul>
- *   <li>{@code <level>} — log level for the message: {@code severe}, {@code warn}/{@code warning} (default),
- *       {@code info}, {@code config}, {@code fine}, {@code finer}, {@code finest}, or {@code off} (does not log
- *       anything; cannot be combined with {@code _<traceLevel>} or {@code _once}). If {@code <traceLevel>} is
- *       omitted, the stack trace is logged at this same level.</li>
- *   <li>{@code <traceLevel>} (optional) — separate level for the stack trace:
- *       {@code severe}, {@code warn}/{@code warning}, {@code info}, {@code config}, {@code fine}, {@code finer},
- *       {@code finest}, or {@code off} (omits the stack trace and appends a compact {@code e.toString()} summary
- *       to the message).</li>
- *   <li>{@code _once} (optional) — logs only on the first occurrence per location since Jenkins startup (appending a
- *       notice explaining why subsequent occurrences are suppressed) and ignores subsequent occurrences.</li>
- * </ul>
- * <p>If an unrecognised value is configured, an error ({@link Level#SEVERE}) is logged explaining the expected format
- * and levels, the system property is reconfigured to {@code warn}, and it falls back to {@code warn}.
+ * Property value format (case-insensitive): <level>[_<traceLevel>][_once]
+ * 
+ *   - <level>:      message level — severe, warn/warning (default), info, config, fine, finer, finest, or off.
+ *                   ('off' silences logging completely and cannot be combined with _<traceLevel> or _once.)
+ * 
+ *   - <traceLevel>: optional stack trace level — same level names as above. Defaults to <level>.
+ *                   When different from <level>, the message log includes a one-line summary (e.toString()),
+ *                   and 'off' omits the stack trace completely.
+ * 
+ *   - _once:        optional suffix — logs only on the first occurrence per location since startup
+ *                   (with a notice explaining why subsequent occurrences are suppressed).
+ *
+ * Invalid values log a single SEVERE error, reset the property to 'warn', and fall back to 'warn'.
  */
 class PartialResultExceptionLogger {
 
@@ -84,13 +82,11 @@ class PartialResultExceptionLogger {
     static final String SUPPRESSED_NOTICE_FORMAT =
             " [Further occurrences at this location will not be logged due to %s=%s]";
 
-    /**
-     * Tracks which {@code *_once} {@link LogMode} has already emitted its single log entry for a given location
-     * (keyed by the location's {@code specificProperty}, i.e. {@link #PARSE_MEMBERS_PROP} or {@link #SEARCH_ONE_PROP}).
-     *
-     * <p>Storing the {@link LogMode} (rather than a simple boolean) allows a location to log once again if an
-     * administrator changes the system property at runtime (e.g. via the Jenkins Script Console) to a different
-     * {@code *_once} mode, or switches to a non-{@code _once} mode and back.
+    /*
+     * Tracks which *_once LogMode has already logged its single entry at each location
+     * (keyed by PARSE_MEMBERS_PROP or SEARCH_ONE_PROP). Storing the LogMode rather than a
+     * boolean lets a location log once again if an admin changes the property at runtime
+     * (e.g. via the Jenkins Script Console) to a different *_once mode, or toggles it off and back.
      */
     private static final Map<String, LogMode> LOGGED_ONCE = new ConcurrentHashMap<>();
 
@@ -98,31 +94,36 @@ class PartialResultExceptionLogger {
         static final LogMode DEFAULT = new LogMode(Level.WARNING, Level.WARNING, false);
 
         static LogMode parse(String propertyName, String value, Logger logger) {
+            // Unset or blank property defaults to 'warn' (WARNING for both message and stack trace).
             if (value == null || value.trim().isEmpty()) {
                 return DEFAULT;
             }
             String normalized = value.trim().toLowerCase(Locale.ROOT);
             try {
+                // Strip optional '_once' suffix so only '<level>' or '<level>_<traceLevel>' remains.
                 boolean once = normalized.endsWith("_once");
                 String levelsPart = once
                         ? normalized.substring(0, normalized.length() - "_once".length())
                         : normalized;
 
+                // Split into 1 or 2 level tokens; Use limit -1 so trailing '_' (e.g. 'warn_') is rejected.
                 String[] parts = levelsPart.split("_", -1);
                 if (parts.length < 1 || parts.length > 2) {
                     throw new IllegalArgumentException();
                 }
 
+                // Parse message level and optional stack trace level (defaults to message level if omitted).
                 Level msgLevel = parseLevel(parts[0]);
                 Level traceLevel = parts.length == 2 ? parseLevel(parts[1]) : msgLevel;
 
-                // 'off' (Level.OFF) cannot be combined with a trace level or '_once'.
+                // Reject meaningless combinations with 'off' as message level (e.g. 'off_fine' or 'off_once').
                 if (msgLevel == Level.OFF && (parts.length > 1 || once)) {
                     throw new IllegalArgumentException();
                 }
 
                 return new LogMode(msgLevel, traceLevel, once);
             } catch (IllegalArgumentException e) {
+                // Rewrite invalid property to 'warn' so this SEVERE config error is only logged once.
                 System.setProperty(propertyName, "warn");
                 logger.log(
                         Level.SEVERE,

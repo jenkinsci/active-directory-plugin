@@ -42,6 +42,7 @@ import static hudson.plugins.active_directory.PartialResultExceptionLogger.GLOBA
 import static hudson.plugins.active_directory.PartialResultExceptionLogger.PARSE_MEMBERS_PROP;
 import static hudson.plugins.active_directory.PartialResultExceptionLogger.SEARCH_ONE_PROP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -76,21 +77,18 @@ class PartialResultExceptionLoggerTest {
         System.clearProperty(SEARCH_ONE_PROP);
     }
 
-    /**
-     * Verifies all combinations of {@code <level>[_<traceLevel>][_once]} by triggering the logger twice per row.
+    /*
+     * Verifies all combinations of '<level>[_<traceLevel>][_once]' by calling the logger twice per row.
      *
-     * <p>How {@code expectedRecordsAfterTwoCalls} is derived:
-     * <ul>
-     *   <li>{@code off} emits <b>0</b> records per occurrence.</li>
-     *   <li>Modes where message and stack trace share one level (e.g. {@code warn}) or omit the stack trace
-     *       (e.g. {@code warn_off}) emit <b>1</b> {@link LogRecord} per occurrence.</li>
-     *   <li>Modes with two distinct active levels (e.g. {@code warn_fine}) emit <b>2</b> {@link LogRecord}s per
-     *       occurrence: one summary-only record at {@code expectedMsgLevel} and a second record with the stack trace
-     *       at {@code expectedTraceLevel} (since a JUL {@link LogRecord} can only have a single {@link Level}).</li>
-     *   <li>Because the test invokes the logger <b>twice</b>, non-{@code _once} modes emit {@code 2 * 1 = 2} or
-     *       {@code 2 * 2 = 4} records, whereas {@code *_once} modes log only on the first call ({@code 1} or {@code 2}
-     *       records total) and suppress the second call.</li>
-     * </ul>
+     * Why expectedRecordsAfterTwoCalls is 0, 1, 2, or 4:
+     *   - 'off' emits 0 records per occurrence.
+     *   - Modes with a single active level (e.g. 'warn') or with stack trace turned off (e.g. 'warn_off')
+     *     emit 1 LogRecord per occurrence.
+     *   - Modes with two different active levels (e.g. 'warn_fine') emit 2 LogRecords per occurrence:
+     *     one summary-only record at expectedMsgLevel and a second record with the stack trace at
+     *     expectedTraceLevel (because a java.util.logging LogRecord only has a single Level).
+     *   - Calling the logger twice therefore produces 2*1 = 2 or 2*2 = 4 records for normal modes,
+     *     and 1 or 2 records for '*_once' modes (since the second call is suppressed).
      */
     @ParameterizedTest(name = "property={0} -> msg={1}, trace={2}, once={3}, recordsAfter2Calls={4}")
     @CsvSource(delimiter = '|', nullValues = "UNSET", textBlock = """
@@ -177,10 +175,10 @@ class PartialResultExceptionLoggerTest {
         }
     }
 
-    /**
-     * Verifies that malformed property values log a single {@link Level#SEVERE} configuration error, rewrite the
-     * system property to {@code "warn"} so subsequent calls do not repeat the {@code SEVERE} error, and fall back
-     * to logging the {@link PartialResultException} at {@link Level#WARNING}.
+    /*
+     * Verifies that invalid property values log a single SEVERE configuration error, rewrite the
+     * system property to 'warn' so subsequent calls do not repeat the SEVERE error, and fall back
+     * to logging the PartialResultException at WARNING.
      */
     @ParameterizedTest(name = "invalid property={0}")
     @ValueSource(strings = {"invalid_mode", "off_once", "off_fine", "warn_fine_finer", "_once", "warn_"})
@@ -194,23 +192,26 @@ class PartialResultExceptionLoggerTest {
         // Second occurrence uses the reconfigured 'warn' property without logging another SEVERE error
         PartialResultExceptionLogger.logSearchOne(logger, ex);
 
+        // There should be 3 records in total. 
+        // One SEVERE error record for the invalid property value.
+        // Two WARNING records for the exception (one for each call).
         assertEquals(3, handler.records.size());
+        // First record should be a SEVERE error for the invalid property value.
         LogRecord errorRecord = handler.records.get(0);
         assertEquals(Level.SEVERE, errorRecord.getLevel());
         assertTrue(errorRecord.getMessage().contains("Invalid value '" + invalidValue + "' for system property '" + GLOBAL_PROP + "'"));
         assertTrue(errorRecord.getMessage().contains("Expected format '<level>[_<traceLevel>][_once]'"));
         assertTrue(errorRecord.getMessage().contains("Reconfiguring '" + GLOBAL_PROP + "' to 'warn'"));
-
+        // The next two records should be the exception logged at WARNING level.
         assertEquals(Level.WARNING, handler.records.get(1).getLevel());
         assertEquals(ex, handler.records.get(1).getThrown());
         assertEquals(Level.WARNING, handler.records.get(2).getLevel());
         assertEquals(ex, handler.records.get(2).getThrown());
     }
 
-    /**
-     * Verifies that location-specific properties ({@link PartialResultExceptionLogger#PARSE_MEMBERS_PROP} and
-     * {@link PartialResultExceptionLogger#SEARCH_ONE_PROP}) take precedence over {@link PartialResultExceptionLogger#GLOBAL_PROP},
-     * and checks the formatted message and suppression notice for {@code parseMembers}.
+    /*
+     * Verifies that location-specific properties (PARSE_MEMBERS_PROP and SEARCH_ONE_PROP) take
+     * precedence over GLOBAL_PROP, and checks the formatted message and notice for parseMembers.
      */
     @Test
     void testSpecificPropertyOverridesGlobalProperty() {
@@ -219,10 +220,12 @@ class PartialResultExceptionLoggerTest {
         System.setProperty(SEARCH_ONE_PROP, "off");
 
         PartialResultException ex = new PartialResultException("Unprocessed Continuation Reference(s)");
-
+        // Since this logging is set to "off", we don't expect any records to be logged.
         PartialResultExceptionLogger.logSearchOne(logger, ex);
         assertTrue(handler.records.isEmpty());
 
+        // This logging is set to "fine" with "off" trace level and "once" suppression.
+        // It should override the global "warn" setting, and since it's "once", we should only see one record.
         PartialResultExceptionLogger.logParseMembers(logger, "CN=Jane,DC=example,DC=com", ex);
         PartialResultExceptionLogger.logParseMembers(logger, "CN=Jane,DC=example,DC=com", ex);
         assertEquals(1, handler.records.size());
@@ -234,17 +237,21 @@ class PartialResultExceptionLoggerTest {
                 handler.records.get(0).getMessage());
     }
 
-    /**
-     * Verifies that {@code *_once} suppression is tracked per location ({@code parseMembers} vs. {@code searchOne}),
-     * so an occurrence in {@code parseMembers} does not prevent {@code searchOne} from logging its own first occurrence.
+    /*
+     * Verifies that *_once suppression is tracked per location (parseMembers vs. searchOne), so
+     * an occurrence in parseMembers does not prevent searchOne from logging its first occurrence.
      */
     @Test
     void testOnceTrackedPerLocationIndependently() {
         System.setProperty(GLOBAL_PROP, "warn_off_once");
         PartialResultException ex = new PartialResultException("Unprocessed Continuation Reference(s)");
 
+        // We need to trigger two parseMembers logs first so that the 2nd
+        // parseMembers log is suppressed.
         PartialResultExceptionLogger.logParseMembers(logger, "CN=Jane,DC=example,DC=com", ex);
         PartialResultExceptionLogger.logParseMembers(logger, "CN=Jane,DC=example,DC=com", ex);
+        // Now we need to trigger two searchOne logs. The first one should be logged
+        // and the second one should be suppressed.
         PartialResultExceptionLogger.logSearchOne(logger, ex);
         PartialResultExceptionLogger.logSearchOne(logger, ex);
 
@@ -253,36 +260,52 @@ class PartialResultExceptionLoggerTest {
         assertTrue(handler.records.get(1).getMessage().startsWith(SEARCH_ONE_MSG));
     }
 
-    /**
-     * Verifies that changing a property at runtime (e.g. via the Jenkins Script Console) to a different {@code *_once}
-     * mode—or temporarily switching to {@code off}/non-{@code _once} and back—allows the newly configured {@code *_once}
-     * mode to log once again.
+    /*
+     * Verifies that changing a property at runtime (e.g. via the Jenkins Script Console) to a
+     * different *_once mode—or toggling it to 'off' and back—allows the new mode to log once again.
      */
     @Test
     void testChangingModeAtRuntimeReArmsOnceTracking() {
         System.setProperty(GLOBAL_PROP, "warn_once");
         PartialResultException ex = new PartialResultException("Unprocessed Continuation Reference(s)");
 
+        // The first log should be logged, with the stacktrace, and the second one should be suppressed.
         PartialResultExceptionLogger.logSearchOne(logger, ex);
         PartialResultExceptionLogger.logSearchOne(logger, ex);
         assertEquals(1, handler.records.size());
+        assertEquals(Level.WARNING, handler.records.get(0).getLevel());
+        assertNotNull(handler.records.get(0).getThrown());
 
         // Switching to a different *_once mode logs once under the new mode
         System.setProperty(GLOBAL_PROP, "info_off_once");
         PartialResultExceptionLogger.logSearchOne(logger, ex);
         PartialResultExceptionLogger.logSearchOne(logger, ex);
+        // The handler already contains one record from the previous run.
         assertEquals(2, handler.records.size());
         assertEquals(Level.INFO, handler.records.get(1).getLevel());
         assertNull(handler.records.get(1).getThrown());
 
         // Switching to 'off' and back to 'info_off_once' also logs once again
         System.setProperty(GLOBAL_PROP, "off");
+        // No logging should occur even for the first call since the property is set to 'off'.
         PartialResultExceptionLogger.logSearchOne(logger, ex);
+        // We don't expect any new records
+        assertEquals(2, handler.records.size());
+
         System.setProperty(GLOBAL_PROP, "info_off_once");
+        // Now we should see the log again on INFO level (with no stacktrace) and subsequent calls suppressed
         PartialResultExceptionLogger.logSearchOne(logger, ex);
+        PartialResultExceptionLogger.logSearchOne(logger, ex);
+        // The handler already contains two records from the previous runs.
         assertEquals(3, handler.records.size());
+        assertEquals(Level.INFO, handler.records.get(2).getLevel());
+        // Still no stacktrace since it was explicitly set to "off" for this run.
+        assertNull(handler.records.get(2).getThrown());
     }
 
+    /**
+     * Simple handler to capture log records for testing purposes.
+     */
     private static class TestLogHandler extends Handler {
         final List<LogRecord> records = new ArrayList<>();
 

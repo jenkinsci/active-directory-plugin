@@ -229,6 +229,7 @@ If you have `WARNING` log messages referring to `JENKINS-42687` and want to sile
 When LDAP referral following is disabled (`hudson.plugins.active_directory.referral.ignore=true`, the default), Active Directory servers may return unprocessed continuation references at the end of LDAP query enumerations, resulting in a `javax.naming.PartialResultException`. The plugin catches this exception and continues, but by default logs a `WARNING` with the full stack trace mentioning `JENKINS-42687`. Especially during Jenkins startup or cache warm-up, this can flood the logs with massive stack traces.
 
 There are two places where this exception can be caught and logged:
+
 1. **`parseMembers`** (`ActiveDirectoryUnixAuthenticationProvider`): while iterating over the groups of a user (`"JENKINS-42687 Might be more members for user <userDN>"`).
 2. **`searchOne`** (`LDAPSearchBuilder`): while searching for a single user or group entry (`"JENKINS-42687 The user we are looking for might exist"`).
 
