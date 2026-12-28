@@ -222,6 +222,66 @@ If you have an unusual configuration that requires LDAP referral following, you 
 
 Using the Global Catalog (port 3268 or 3269 for SSL) is strongly recommended for multi-domain forests, as it provides cross-domain lookups without relying on referrals.
 
+#### Controlling `PartialResultException` (JENKINS-42687) Logging
+
+If you have `WARNING` log messages referring to `JENKINS-42687` and want to silence them, then here is how you do it.
+
+When LDAP referral following is disabled (`hudson.plugins.active_directory.referral.ignore=true`, the default), Active Directory servers may return unprocessed continuation references at the end of LDAP query enumerations, resulting in a `javax.naming.PartialResultException`. The plugin catches this exception and continues, but by default logs a `WARNING` with the full stack trace mentioning `JENKINS-42687`. Especially during Jenkins startup or cache warm-up, this can flood the logs with massive stack traces.
+
+There are two places where this exception can be caught and logged:
+
+1. **`parseMembers`** (`ActiveDirectoryUnixAuthenticationProvider`): while iterating over the groups of a user (`"JENKINS-42687 Might be more members for user <userDN>"`).
+2. **`searchOne`** (`LDAPSearchBuilder`): while searching for a single user or group entry (`"JENKINS-42687 The user we are looking for might exist"`).
+
+You can control or silence this logging via the following Java system properties (either as `-D` startup arguments or dynamically at runtime via *Manage Jenkins → Script Console*):
+
+- `hudson.plugins.active_directory.partialResultException.logLevel` — Global fallback applied to both locations when a location-specific property is not set.
+- `hudson.plugins.active_directory.partialResultException.parseMembers.logLevel` — Specific to `parseMembers` (overrides the global property).
+- `hudson.plugins.active_directory.partialResultException.searchOne.logLevel` — Specific to `searchOne` (overrides the global property).
+
+##### Supported Property Values (case-insensitive)
+
+Property values use `_` as a separator and follow the formula **`<level>[_<traceLevel>][_<frequency>]`**, meaning that these formats are valid:
+- `<level>`
+- `<level>_<frequency>`
+- `<level>_<traceLevel>`
+- `<level>_<traceLevel>_<frequency>`
+
+The format `<level>_<frequency>_<traceLevel>` is **invalid** and will default to `warn` with an additional error message, see below.
+
+So only `<level>` is actually mandatory, and it defaults to `warn`, which preserves the old behavior of logging the exception with its stack trace as a `WARNING`.
+
+| Part | Description | Valid values |
+| :--- | :--- | :--- |
+| **`<level>`** | Standard `java.util.logging` level for the exception message | `severe`, `warn`/`warning` *(default)*, `info`, `config`, `fine`, `finer`, `finest`, or `off` |
+| **`<traceLevel>`** | **Optional** - Separate level for the stack trace | See above. No value means use the value set for **`<level>`**. |
+| **`<frequency>`** | **Optional** - No value means always log, while `once` means you will only see this log message once, even if it happens again. | Use `once` to only log once. No value means **always** log this. |
+
+
+##### Examples
+
+| Value | Effect |
+| :--- | :--- |
+| `warn` *(default)* | Always logs message and stack trace at `WARNING`, every time it happens. |
+| `warn_off_once` | Logs a single one-line `WARNING` summary (without stack trace) on the first occurrence at startup, then silences further logging of this problem. |
+| `info_off_once` | Logs a single one-line `INFO` summary (without stack trace) on the first occurrence at startup, then silences further logging of this problem. |
+| `warn_fine` | Always logs a one-line `WARNING` summary and logs the full stack trace at `FINE`, every time it happens. |
+| `fine_off` | Logs a single one-line `FINE` summary (without stack trace), every time it happens, as there is no `_once` suffix. |
+| `finer` | Always logs message and stack trace at `FINER`, every time it happens. |
+| `off` | Completely silences the log entry. |
+
+All **invalid** values will default to `warn` with an additional 
+`ERROR` message about the config problem.
+
+Example startup arguments to log a single one-line `INFO` message without stack trace at startup for both locations:
+
+    -Dhudson.plugins.active_directory.partialResultException.logLevel=info_off_once
+
+Example startup arguments to completely silence `parseMembers` while logging `searchOne` once without a stack trace:
+
+    -Dhudson.plugins.active_directory.partialResultException.parseMembers.logLevel=off
+    -Dhudson.plugins.active_directory.partialResultException.searchOne.logLevel=warn_off_once
+
 #### Group Names
 
 If you have added a group and it appears in the list with a red stop sign, Jenkins cannot find it. Remove it and investigate why.
