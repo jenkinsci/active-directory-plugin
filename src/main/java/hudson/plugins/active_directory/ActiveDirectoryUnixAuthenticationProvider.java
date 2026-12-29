@@ -736,6 +736,11 @@ public class ActiveDirectoryUnixAuthenticationProvider extends AbstractActiveDir
             } else {
                 return false;
             }
+        } catch (PartialResultException e) {
+            // See JENKINS-42687. If no group matches, then this exception is already thrown by the first hasMore()
+            // rather than after the last group, where parseMembers handles it. Treat it like an empty result.
+            LOGGER.log(Level.WARNING, String.format("JENKINS-42687 Might be more groups for user %s", userDN), e);
+            return false;
         } finally {
             renum.close();
         }
