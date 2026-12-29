@@ -41,6 +41,8 @@ class GroupLookupPartialResultTest {
     private static final int ENUMERATED = 0x0a;
     private static final int BIND_REQUEST = 0x60;
     private static final int BIND_RESPONSE = 0x61;
+    private static final int UNBIND_REQUEST = 0x42;
+    private static final int ABANDON_REQUEST = 0x50;
     private static final int SEARCH_REQUEST = 0x63;
     private static final int SEARCH_RESULT_ENTRY = 0x64;
     private static final int SEARCH_RESULT_DONE = 0x65;
@@ -51,9 +53,7 @@ class GroupLookupPartialResultTest {
     @BeforeEach
     void startLdapServer() throws IOException {
         ldapServer = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-        Thread thread = new Thread(this::acceptConnections, "Fake LDAP server");
-        thread.setDaemon(true);
-        thread.start();
+        startThread(this::acceptConnections);
     }
 
     @AfterEach
@@ -78,13 +78,28 @@ class GroupLookupPartialResultTest {
         assertThat(user.getAuthorities(), contains(SecurityRealm.AUTHENTICATED_AUTHORITY2));
     }
 
+    private static void startThread(Runnable task) {
+        Thread thread = new Thread(task, "Fake LDAP server");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private void acceptConnections() {
         while (!ldapServer.isClosed()) {
-            try (Socket client = ldapServer.accept()) {
-                handleRequests(new DataInputStream(client.getInputStream()), client.getOutputStream());
+            try {
+                Socket client = ldapServer.accept();
+                startThread(() -> handleConnection(client));
             } catch (IOException ignored) {
-                // The client has closed the connection, or the test is over
+                // The test is over
             }
+        }
+    }
+
+    private static void handleConnection(Socket client) {
+        try (client) {
+            handleRequests(new DataInputStream(client.getInputStream()), client.getOutputStream());
+        } catch (IOException ignored) {
+            // The client has closed the connection
         }
     }
 
@@ -104,8 +119,11 @@ class GroupLookupPartialResultTest {
                 out.write(ber(SEQUENCE, messageId, ber(SEARCH_RESULT_REFERENCE,
                         string("ldap://DomainDnsZones.test.local/DC=DomainDnsZones,DC=test,DC=local"))));
                 out.write(ber(SEQUENCE, messageId, success(SEARCH_RESULT_DONE)));
-            } else {
-                return; // unbind
+            } else if (operation == UNBIND_REQUEST) {
+                return;
+            } else if (operation != ABANDON_REQUEST) {
+                // The client abandons a search if it does not need the remaining results. This has no response.
+                throw new IOException("Unexpected operation " + operation);
             }
             out.flush();
         }
